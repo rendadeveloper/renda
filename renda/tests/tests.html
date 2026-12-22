@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renda tests</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    .pass { color: #1b6e3c; } .fail { color: #b3261e; font-weight: 600; }
+    li { margin: 0.2rem 0; } #summary { font-size: 1.2rem; font-weight: 600; }
+    code { background: #eee; padding: 0 4px; }
+  </style>
+</head>
+<body>
+  <h1>Renda acceptance tests</h1>
+  <p>Open this file in the browser. Every line should be green. These tests use a temporary in-memory
+     store, so they never touch your real Renda data.</p>
+  <p id="summary">Running...</p>
+  <ul id="results"></ul>
+
+  <!-- Same core files as the app, but no screens -->
+  <script src="../js/core/renda.js"></script>
+  <script src="../js/core/ids.js"></script>
+  <script src="../js/core/dates.js"></script>
+  <script src="../js/core/scheduling.js"></script>
+  <script src="../js/core/versions.js"></script>
+  <script src="../js/core/scoring.js"></script>
+  <script src="../js/storage/localAdapter.js"></script>
+  <script src="../js/storage/seed.js"></script>
+  <script src="../js/storage/storage.js"></script>
+  <script src="../js/features/categories.js"></script>
+  <script src="../js/features/routines.js"></script>
+  <script src="../js/features/habits.js"></script>
+  <script src="../js/features/completions.js"></script>
+  <script src="../js/features/daily.js"></script>
+  <script src="../js/features/statistics.js"></script>
+  <script src="../js/features/checkin.js"></script>
+  <script src="../js/features/merge.js"></script>
+
+  <script>
+    var D = Renda.dates;
+    var results = [];
+
+    // ---- tiny test helpers ----
+    function freshStore() {
+      var memory = null;
+      Renda.storage.init({
+        load: function () { return memory; },
+        save: function (d) { memory = JSON.parse(JSON.stringify(d)); return true; }
+      });
+    }
+    function test(name, fn) {
+      freshStore();
+      try { fn(); results.push({ name: name, ok: true }); }
+      catch (e) { results.push({ name: name, ok: false, error: e.message }); }
+    }
+    function eq(actual, expected, label) {
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error((label || "value") + ": expected " + JSON.stringify(expected) + " but got " + JSON.stringify(actual));
+      }
+    }
+    function ok(cond, label) { if (!cond) throw new Error(label || "condition was false"); }
+
+    // ---- shortcuts ----
+    function routineByName(part) {
+      return Renda.routines.list().filter(function (r) { return r.name.indexOf(part) === 0; })[0];
+    }
+    function cat() { return Renda.categories.list()[0].id; }
+    function simpleHabit(name, schedule, start, extra) {
+      var all = Renda.routines.list().map(function (r) { return r.id; });
+      var spec = {
+        name: name, categoryId: cat(), startDate: start || "2026-03-02", endDate: null,
+        schedule: schedule, relationship: "shared", reminder: null,
+        versions: [{ name: name, routineIds: all }]
+      };
+      Object.keys(extra || {}).forEach(function (k) { spec[k] = extra[k]; });
+      var res = Renda.habits.create(spec);
+      if (res.error) throw new Error(res.error);
+      return res.habit;
+    }
+    // Workout habit: Low = walk, Normal = 30-min workout, High = gym
+    function workout() {
+      var spec = {
+        name: "Workout", categoryId: cat(), startDate: "2026-03-02", endDate: null,
+        schedule: { type: "daily" }, relationship: "transformed", reminder: null,
+        versions: [
+          { name: "15-minute walk", routineIds: [routineByName("Low").id] },
+          { name: "30-minute workout", routineIds: [routineByName("Normal").id] },
+          { name: "Gym session", routineIds: [routineByName("High").id] }
+        ]
+      };
+      var res = Renda.habits.create(spec);
+      if (res.error) throw new Error(res.error);
+      return res.habit;
+    }
+    function version(habit, name) { return habit.versions.filter(function (v) { return v.name === name; })[0]; }
+    function dueDates(habit, from, to) {
+      return D.range(from, to).filter(function (d) { return Renda.scheduling.isFixedDue(habit, d); });
+    }
+
+    // sanity: our fixed dates are what we think they are
+    test("Date helpers: 2026-03-02 is a Monday and weeks start on Monday", function () {
+      eq(D.weekday("2026-03-02"), 1);
+      eq(D.weekStart("2026-03-08"), "2026-03-02");
+      eq(D.diffDays("2026-03-02", "2026-03-09"), 7);
+      eq(D.addDays("2026-03-31", 1), "2026-04-01");
+    });
+
+    // ===== Scheduling =====
+    test("A daily habit is due every day", function () {
+      var h = simpleHabit("Read", { type: "daily" });
+      eq(dueDates(h, "2026-03-02", "2026-03-08").length, 7);
+    });
+
+    test("A Mon/Wed/Fri habit is due only on those weekdays", function () {
+      var h = simpleHabit("Gym", { type: "weekdays", days: [1, 3, 5] });
+      eq(dueDates(h, "2026-03-02", "2026-03-08"), ["2026-03-02", "2026-03-04", "2026-03-06"]);
+    });
+
+    test("An every-3-days habit follows its start-date anchor", function () {
+      var h = simpleHabit("Water plants", { type: "everyX", interval: 3 }, "2026-03-02");
+      eq(dueDates(h, "2026-03-02", "2026-03-14"), ["2026-03-02", "2026-03-05", "2026-03-08", "2026-03-11", "2026-03-14"]);
+      eq(Renda.scheduling.isFixedDue(h, "2026-03-01"), false, "before the start date");
+    });
+
+    test("A 4-times-per-week habit tracks the week and never marks other days missed", function () {
+      var h = simpleHabit("Run", { type: "timesPerWeek", times: 4 });
+      var week = D.range("2026-03-02", "2026-03-08");
+      week.forEach(function (d) { eq(Renda.scheduling.isFixedDue(h, d), false, "no fixed days"); });
+
+      // Nothing done yet: the habit is offered, but doesn't count against the day
+      var view = Renda.daily.getDayView("2026-03-03");
+      eq(view.items.length, 1, "offered");
+      eq(view.total, 0, "not counted as expected");
+      eq(view.status, "none", "day is not 'missed'");
+
+      var shared = h.versions[0].id;
+      Renda.completions.complete(h.id, shared, "2026-03-02", null);
+      Renda.completions.complete(h.id, shared, "2026-03-03", null);
+      var p = Renda.scheduling.weekProgress(h, "2026-03-04", Renda.completions.datesForHabit(h.id));
+      eq([p.done, p.target, p.remaining], [2, 4, 2]);
+
+      Renda.completions.complete(h.id, shared, "2026-03-04", null);
+      Renda.completions.complete(h.id, shared, "2026-03-05", null);
+      // Target met: not offered on the remaining days, and still nothing "missed"
+      eq(Renda.daily.getDayView("2026-03-06").items.length, 0, "target reached, hidden");
+      eq(Renda.daily.getDayView("2026-03-06").status, "none");
+      // Completed days stay visible with their tick
+      eq(Renda.daily.getDayView("2026-03-04").done, 1);
+    });
+
+    test("Monthly and custom schedules create no false days", function () {
+      var m = simpleHabit("Pay rent", { type: "monthly", day: 15 });
+      eq(dueDates(m, "2026-03-01", "2026-04-30"), ["2026-03-15", "2026-04-15"]);
+      var m31 = simpleHabit("Month end", { type: "monthly", day: 31 });
+      eq(dueDates(m31, "2026-03-01", "2026-04-30"), ["2026-03-31", "2026-04-30"], "31st clamps to the last day");
+
+      // every 2 weeks on Mon + Thu, anchored to the week of 2026-03-02
+      var c = simpleHabit("Biweekly", { type: "custom", everyWeeks: 2, days: [1, 4] }, "2026-03-02");
+      eq(dueDates(c, "2026-03-02", "2026-03-22"), ["2026-03-02", "2026-03-05", "2026-03-16", "2026-03-19"]);
+    });
+
+    test("Paused habits are not due, history stays, and the pause is not counted as missed", function () {
+      var h = simpleHabit("Read", { type: "daily" });
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-02", null);
+      // pause 3 Mar to 5 Mar (scheduled pause with start and end)
+      eq(Renda.habits.pause(h.id, "2026-03-03", "2026-03-05"), null);
+      eq(Renda.scheduling.isFixedDue(h, "2026-03-03"), false);
+      eq(Renda.scheduling.isFixedDue(h, "2026-03-05"), false);
+      eq(Renda.scheduling.isFixedDue(h, "2026-03-06"), true, "back after the pause");
+      eq(Renda.daily.getDayView("2026-03-04").total, 0, "paused day counts for nothing");
+      eq(Renda.daily.getDayView("2026-03-02").done, 1, "history preserved");
+      var sum = Renda.statistics.rangeSummary("2026-03-02", "2026-03-06");
+      eq([sum.done, sum.total], [1, 2], "only 2 Mar and 6 Mar were expected");
+    });
+
+    test("Archived habits leave active routines but keep their history", function () {
+      var h = simpleHabit("Read", { type: "daily" }, D.addDays(D.today(), -5));
+      var yesterday = D.addDays(D.today(), -1);
+      Renda.completions.complete(h.id, h.versions[0].id, yesterday, null);
+      Renda.habits.archive(h.id);
+      eq(Renda.habits.statusOn(h, D.today()), "archived");
+      eq(Renda.daily.getDayView(D.today()).items.length, 0, "not shown today");
+      eq(Renda.daily.getDayView(yesterday).done, 1, "history kept");
+      Renda.habits.unarchive(h.id);
+      eq(Renda.habits.statusOn(h, D.today()), "active", "can be restored");
+    });
+
+    test("Editing a schedule does not rewrite past days", function () {
+      var start = D.addDays(D.today(), -10);
+      var h = simpleHabit("Read", { type: "daily" }, start);
+      var spec = {
+        name: "Read", categoryId: cat(), startDate: start, endDate: null,
+        schedule: { type: "weekdays", days: [D.weekday(D.today())] },
+        relationship: "shared", reminder: null,
+        versions: [{ id: h.versions[0].id, name: "Read", routineIds: h.versions[0].routineIds }]
+      };
+      eq(Renda.habits.update(h.id, spec).error, undefined);
+      eq(Renda.scheduling.isFixedDue(h, D.addDays(start, 1)), true, "an old day is still a daily day");
+      eq(Renda.scheduling.isFixedDue(h, D.addDays(D.today(), 1)), false, "tomorrow follows the new schedule");
+      eq(Renda.scheduling.isFixedDue(h, D.today()), true, "today matches the new weekday");
+    });
+
+    test("Soft-deleted habits disappear but completions stay in the history", function () {
+      var h = simpleHabit("Read", { type: "daily" }, D.addDays(D.today(), -3));
+      var yesterday = D.addDays(D.today(), -1);
+      Renda.completions.complete(h.id, h.versions[0].id, yesterday, null);
+      Renda.habits.softDelete(h.id);
+      eq(Renda.habits.ordered().length, 0);
+      eq(Renda.completions.totalCount(), 1, "completion kept");
+      eq(Renda.daily.getDayView(yesterday).done, 1);
+    });
+
+    // ===== Routines, switching, scoring =====
+    test("Switching routines never duplicates a completion (shared and transformed)", function () {
+      var low = routineByName("Low"), high = routineByName("High");
+      var shared = simpleHabit("Read", { type: "daily" });
+      var w = workout();
+      var day = "2026-03-03";
+
+      Renda.routines.setActive(day, low.id);
+      var r1 = Renda.completions.complete(shared.id, shared.versions[0].id, day, low.id);
+      var r2 = Renda.completions.complete(w.id, version(w, "15-minute walk").id, day, low.id);
+      ok(r1.completion && r2.completion);
+
+      Renda.routines.setActive(day, high.id);   // switch Low -> High
+      var view = Renda.daily.getDayView(day);
+      eq(view.done, 2, "both stay completed after switching");
+      eq(Renda.completions.forDate(day).length, 2, "still only two records");
+
+      // A second completion of the same habit the same day is refused
+      ok(Renda.completions.complete(shared.id, shared.versions[0].id, day, high.id).error, "shared duplicate refused");
+      ok(Renda.completions.complete(w.id, version(w, "Gym session").id, day, high.id).error, "transformed duplicate refused");
+      eq(Renda.completions.forDate(day).length, 2);
+    });
+
+    test("Points: expected = 3, higher-intensity = 4, lighter alternative = 3", function () {
+      var w = workout();
+      var a = Renda.completions.complete(w.id, version(w, "30-minute workout").id, "2026-03-02", null);
+      eq(a.completion.points, 3, "expected (Normal) version");
+      var b = Renda.completions.complete(w.id, version(w, "Gym session").id, "2026-03-03", null);
+      eq([b.completion.points, b.completion.bonus], [4, 1], "higher-intensity version");
+      var c = Renda.completions.complete(w.id, version(w, "15-minute walk").id, "2026-03-04", null);
+      eq(c.completion.points, 3, "lighter version, no penalty");
+    });
+
+    test("Changing the version of a completion re-scores it without a duplicate", function () {
+      var w = workout();
+      Renda.completions.complete(w.id, version(w, "30-minute workout").id, "2026-03-02", null);
+      Renda.completions.changeVersion(w.id, "2026-03-02", version(w, "Gym session").id);
+      eq(Renda.completions.forDate("2026-03-02").length, 1);
+      eq(Renda.completions.get(w.id, "2026-03-02").points, 4);
+      Renda.completions.changeVersion(w.id, "2026-03-02", version(w, "15-minute walk").id);
+      eq(Renda.completions.get(w.id, "2026-03-02").points, 3);
+    });
+
+    test("Undo removes the points and updates statistics", function () {
+      var h = simpleHabit("Read", { type: "daily" });
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-02", null);
+      eq(Renda.statistics.rangeSummary("2026-03-02", "2026-03-02").points, 3);
+      eq(Renda.statistics.allTime().completed, 1);
+      Renda.completions.undo(h.id, "2026-03-02");
+      var s = Renda.statistics.rangeSummary("2026-03-02", "2026-03-02");
+      eq([s.done, s.total, s.points, s.percent], [0, 1, 0, 0], "still expected, now unfinished, 0 points");
+      eq(Renda.statistics.allTime(), { completed: 0, points: 0 });
+    });
+
+    test("A new day starts with Normal active, whatever yesterday was", function () {
+      var high = routineByName("High"), normal = routineByName("Normal");
+      var yesterday = D.addDays(D.today(), -1);
+      Renda.routines.setActive(yesterday, high.id);
+      eq(Renda.routines.getActiveRoutineId(yesterday), high.id);
+      eq(Renda.routines.getActiveRoutineId(D.today()), normal.id, "today = default");
+    });
+
+    test("Skipping the check-in leaves Normal active and doesn't block anything", function () {
+      ok(Renda.checkin.isDue(), "due on the first visit");
+      Renda.checkin.dismiss();
+      eq(Renda.checkin.isDue(), false, "shown at most once per day");
+      eq(Renda.routines.getActiveRoutineId(D.today()), routineByName("Normal").id);
+      eq(Renda.daily.getDayView(D.today()).items.length, 0, "Home data still available");
+    });
+
+    // ===== Statistics =====
+    test("Statistics exclude unscheduled days and separate % from points", function () {
+      var h = simpleHabit("Gym", { type: "weekdays", days: [1, 3, 5] });   // Mon, Wed, Fri
+      var w = workout();   // daily workout with different versions, to compare % and points
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-02", null);                       // Monday
+      Renda.completions.complete(w.id, version(w, "Gym session").id, "2026-03-02", null);           // Monday, 4 points
+      eq(Renda.daily.getDayView("2026-03-03").items.length > 0, true);   // the daily workout is expected Tuesday
+      // Tuesday: gym habit isn't scheduled, so it's not in the total (only the workout is)
+      eq(Renda.daily.getDayView("2026-03-03").total, 1);
+
+      var week = Renda.statistics.rangeSummary("2026-03-02", "2026-03-08");
+      // Gym: Mon, Wed, Fri = 3 expected. Workout: 7 expected. Total 10, done 2.
+      eq([week.done, week.total, week.percent, week.points], [2, 10, 20, 7], "20% completion, 7 points (3 + 4)");
+    });
+
+    test("Monthly calendar tells full / partial / incomplete / none apart", function () {
+      var h = simpleHabit("Gym", { type: "weekdays", days: [1] });
+      var h2 = simpleHabit("Read", { type: "weekdays", days: [1] });
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-02", null);   // Mon 2 Mar: 1 of 2 -> partial
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-09", null);
+      Renda.completions.complete(h2.id, h2.versions[0].id, "2026-03-09", null); // Mon 9 Mar: 2 of 2 -> full
+      var cells = Renda.statistics.monthCells("2026-03-01").filter(Boolean);
+      var by = {}; cells.forEach(function (c) { by[c.date] = c.status; });
+      eq(by["2026-03-02"], "partial");
+      eq(by["2026-03-09"], "full");
+      eq(by["2026-03-16"], "incomplete", "scheduled, nothing done");
+      eq(by["2026-03-03"], "none", "no habits scheduled is never 'missed'");
+    });
+
+    test("Data stays linked by stable IDs and survives a save/load round trip", function () {
+      var memory = null;
+      var adapter = { load: function () { return memory; }, save: function (d) { memory = JSON.parse(JSON.stringify(d)); return true; } };
+      Renda.storage.init(adapter);
+      var h = simpleHabit("Read", { type: "daily" });
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-02", null);
+      Renda.storage.init(adapter);   // simulate a page refresh
+      eq(Renda.habits.ordered().length, 1);
+      eq(Renda.completions.totalCount(), 1);
+      eq(Renda.habits.ordered()[0].id, h.id, "same ID after reload");
+    });
+
+    test("Validation: shared needs 2 routines, a routine can't hold two versions", function () {
+      var low = routineByName("Low").id;
+      var base = { name: "X", categoryId: cat(), startDate: "2026-03-02", endDate: null, schedule: { type: "daily" }, reminder: null };
+      ok(Renda.habits.create(Object.assign({ relationship: "shared", versions: [{ name: "X", routineIds: [low] }] }, base)).error, "shared with 1 routine");
+      ok(Renda.habits.create(Object.assign({ relationship: "transformed", versions: [{ name: "a", routineIds: [low] }, { name: "b", routineIds: [low] }] }, base)).error, "duplicate routine");
+      ok(Renda.habits.create(Object.assign({}, base, { name: "", relationship: "independent", versions: [{ name: "X", routineIds: [low] }] })).error, "no name");
+    });
+
+
+    // ===== Monthly progress, category trends =====
+    test("Habit progress by month, and category trend vs last month", function () {
+      var today = D.today(), thisMonth = D.monthStart(today), lastMonth = D.addMonths(thisMonth, -1);
+      var h = simpleHabit("Read", { type: "daily" }, lastMonth);
+      // last month: complete the first 10 days of an N-day month; this month: every day so far
+      var lastDays = D.range(lastMonth, D.monthEnd(lastMonth));
+      lastDays.slice(0, 10).forEach(function (d) { Renda.completions.complete(h.id, h.versions[0].id, d, null); });
+      D.range(thisMonth, today).forEach(function (d) { Renda.completions.complete(h.id, h.versions[0].id, d, null); });
+
+      var win = Renda.statistics.windowRange();
+      var views = Renda.statistics.buildViews(win.from, win.to);
+      var st = Renda.statistics.habitStats(h, views);
+      eq(st.months.length, 6, "six month buckets");
+      eq(st.months[5].percent, 100, "this month 100%");
+      eq(st.months[4].percent, Math.round(1000 / lastDays.length), "last month = 10 of its days");
+      eq(st.months[0].percent, null, "months before the habit existed have nothing expected");
+
+      var cat = Renda.statistics.categoryStats(views)[0];
+      eq(cat.trend.current, 100);
+      eq(cat.trend.previous, Math.round(1000 / lastDays.length));
+      eq(cat.trend.delta, 100 - Math.round(1000 / lastDays.length), "up vs last month");
+    });
+
+    // ===== Merging guest data with account data =====
+    function snapshotWith(habitName, date) {
+      freshStore();
+      var h = simpleHabit(habitName, { type: "daily" }, "2026-03-02");
+      Renda.completions.complete(h.id, h.versions[0].id, date, Renda.routines.getDefaultId());
+      Renda.routines.setActive(date, routineByName("Low").id);
+      return JSON.parse(JSON.stringify(Renda.storage.getData()));
+    }
+
+    test("Merge keeps everything from both sides without duplicating categories or routines", function () {
+      var cloud = snapshotWith("Run", "2026-03-03");     // two separate installs: different random IDs
+      var local = snapshotWith("Read", "2026-03-04");
+      var merged = Renda.merge.merge(cloud, local);
+      eq(merged.habits.map(function (x) { return x.name; }).sort(), ["Read", "Run"]);
+      eq(merged.categories.length, cloud.categories.length, "no duplicate default categories");
+      eq(merged.routines.length, cloud.routines.length, "no duplicate default routines");
+      eq(merged.completions.length, 2);
+      // local habit now points at the ACCOUNT's routine ids and category id
+      var read = merged.habits.filter(function (x) { return x.name === "Read"; })[0];
+      var cloudRoutineIds = cloud.routines.map(function (r) { return r.id; });
+      read.versions[0].routineIds.forEach(function (id) { ok(cloudRoutineIds.indexOf(id) !== -1, "routine remapped"); });
+      ok(cloud.categories.some(function (c) { return c.id === read.categoryId; }), "category remapped");
+      eq(merged.dayRoutine["2026-03-04"], cloud.routines.filter(function (r) { return r.name.indexOf("Low") === 0; })[0].id, "chosen routine remapped");
+      eq(merged.settings.defaultRoutineId, cloud.settings.defaultRoutineId, "account settings win");
+    });
+
+    test("Merge is safe to repeat and never creates duplicate records", function () {
+      var cloud = snapshotWith("Run", "2026-03-03");
+      var local = snapshotWith("Read", "2026-03-04");
+      var once = Renda.merge.merge(cloud, local);
+      var twice = Renda.merge.merge(once, local);          // a retried migration
+      eq([twice.habits.length, twice.completions.length, twice.categories.length, twice.routines.length],
+         [once.habits.length, once.completions.length, once.categories.length, once.routines.length], "counts unchanged");
+      // the merged data is usable by the app: Read and Run both show on their completed days
+      Renda.storage.replaceAll(once);
+      eq(Renda.daily.getDayView("2026-03-03").done, 1);
+      eq(Renda.daily.getDayView("2026-03-04").done, 1);
+    });
+
+    test("Merge: one completion per habit per day even if both sides completed it", function () {
+      freshStore();
+      var h = simpleHabit("Read", { type: "daily" }, "2026-03-02");
+      Renda.completions.complete(h.id, h.versions[0].id, "2026-03-05", null);
+      var base = JSON.parse(JSON.stringify(Renda.storage.getData()));
+      var cloud = JSON.parse(JSON.stringify(base)), local = JSON.parse(JSON.stringify(base));
+      local.completions.push({ id: "done_other", habitId: h.id, versionId: h.versions[0].id, date: "2026-03-05", timestamp: "2026-03-05T09:00:00.000Z", points: 3, bonus: 0, sourceRoutineId: null });
+      local.completions.push({ id: "done_new", habitId: h.id, versionId: h.versions[0].id, date: "2026-03-06", timestamp: "2026-03-06T09:00:00.000Z", points: 3, bonus: 0, sourceRoutineId: null });
+      var merged = Renda.merge.merge(cloud, local);
+      eq(merged.completions.length, 2, "5 Mar once, plus 6 Mar");
+    });
+
+    // ---- show results ----
+    var passed = results.filter(function (r) { return r.ok; }).length;
+    var failed = results.length - passed;
+    var list = document.getElementById("results");
+    results.forEach(function (r) {
+      var li = document.createElement("li");
+      li.className = r.ok ? "pass" : "fail";
+      li.textContent = (r.ok ? "PASS  " : "FAIL  ") + r.name + (r.ok ? "" : "  ->  " + r.error);
+      list.appendChild(li);
+    });
+    document.getElementById("summary").textContent = passed + " passed, " + failed + " failed";
+    window.__results = { passed: passed, failed: failed, details: results };
+  </script>
+</body>
+</html>

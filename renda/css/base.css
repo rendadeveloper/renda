@@ -1,0 +1,147 @@
+/* ==========================================================================
+   BASE: reset, typography, and the page layout (mobile first)
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+:root {
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-heading: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --radius: 14px;
+  --nav-height: 64px;       /* height of the bottom bar on mobile */
+  --sidebar-width: 220px;   /* width of the sidebar on desktop */
+}
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0 0 0.5rem;
+}
+h1 { font-size: 1.75rem; }
+h2 { font-size: 1.2rem; }
+p  { margin: 0 0 0.75rem; }
+
+/* Keyboard focus is always visible */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Skip link: only visible when focused with the keyboard */
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  z-index: 100;
+}
+.skip-link:focus { top: 0.75rem; }
+
+/* ---------- Layout: mobile (default) ---------- */
+
+.screen {
+  padding: 1.25rem 1rem calc(var(--nav-height) + 1.5rem); /* room for the bottom bar */
+  max-width: 760px;
+  margin: 0 auto;
+  outline: none;
+}
+
+.main-nav {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  height: var(--nav-height);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  z-index: 10;
+}
+.main-nav .brand { display: none; }  /* brand name only shows in the sidebar */
+
+.nav-list {
+  list-style: none;
+  margin: 0; padding: 0;
+  height: 100%;
+  display: flex;
+}
+.nav-list li { flex: 1; }
+
+.nav-link {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.nav-link svg {
+  width: 24px; height: 24px;
+  fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.nav-link[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------- Layout: tablet and desktop (sidebar) ---------- */
+
+@media (min-width: 768px) {
+  .screen {
+    margin-left: var(--sidebar-width);
+    margin-right: 0;
+    max-width: none;
+    padding: 2rem 2.5rem;
+  }
+  .screen > * { max-width: 760px; }
+
+  .main-nav {
+    top: 0; right: auto; bottom: 0;
+    width: var(--sidebar-width);
+    height: auto;
+    border-top: none;
+    border-right: 1px solid var(--border);
+    padding: 1.5rem 0.75rem;
+  }
+  .main-nav .brand {
+    display: block;
+    font-family: var(--font-heading);
+    font-size: 1.6rem;
+    font-weight: 600;
+    padding: 0 0.75rem 1.25rem;
+  }
+  .nav-list { flex-direction: column; gap: 0.25rem; height: auto; }
+  .nav-link {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 0.75rem;
+    height: auto;
+    padding: 0.65rem 0.75rem;
+    font-size: 1rem;
+    border-radius: 10px;
+  }
+  .nav-link:hover { background: var(--surface-alt); }
+  .nav-link[aria-current="page"] { background: var(--accent-soft); }
+}
+
+/* Respect people who prefer less motion */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

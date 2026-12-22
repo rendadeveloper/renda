@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="blush">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renda</title>
+
+  <!-- Apply the saved theme BEFORE the page paints, so there is no flash of the wrong colours. -->
+  <script>
+    try {
+      var saved = JSON.parse(localStorage.getItem("renda:data") || "{}");
+      if (saved.settings && saved.settings.theme) document.documentElement.setAttribute("data-theme", saved.settings.theme);
+    } catch (e) { /* storage unavailable: keep the default theme */ }
+  </script>
+
+  <link rel="stylesheet" href="css/themes.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/screens.css">
+</head>
+<body>
+  <a class="skip-link" href="#screen">Skip to content</a>
+
+  <div class="app-shell">
+
+    <!-- Main navigation: bottom bar on mobile, sidebar on larger screens (see base.css) -->
+    <nav class="main-nav" aria-label="Main">
+      <div class="brand">Renda</div>
+      <ul class="nav-list">
+        <li>
+          <a class="nav-link" href="#/home" data-route="home">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/></svg>
+            <span>Home</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="#/statistics" data-route="statistics">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11"/><path d="M12 20V5"/><path d="M19 20v-6"/></svg>
+            <span>Statistics</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="#/routines" data-route="routines">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/></svg>
+            <span>Routines</span>
+          </a>
+        </li>
+        <li>
+          <a class="nav-link" href="#/settings" data-route="settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>
+            <span>Settings</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+    <!-- The router puts the current screen in here -->
+    <main id="screen" class="screen" tabindex="-1"></main>
+  </div>
+
+  <!-- Short messages (screen readers announce them) -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!--
+    Script order matters. Each file adds itself to the shared "Renda" object:
+    core logic first, then storage, then features, then screens, and app.js
+    (which starts everything) last.
+  -->
+  <script src="js/core/renda.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/core/ids.js"></script>
+  <script src="js/core/dates.js"></script>
+  <script src="js/core/scheduling.js"></script>
+  <script src="js/core/versions.js"></script>
+  <script src="js/core/scoring.js"></script>
+  <script src="js/storage/localAdapter.js"></script>
+  <script src="js/storage/seed.js"></script>
+  <script src="js/storage/storage.js"></script>
+  <script src="js/core/theme.js"></script>
+  <script src="js/features/categories.js"></script>
+  <script src="js/features/routines.js"></script>
+  <script src="js/features/habits.js"></script>
+  <script src="js/features/completions.js"></script>
+  <script src="js/features/daily.js"></script>
+  <script src="js/features/statistics.js"></script>
+  <script src="js/features/checkin.js"></script>
+  <script src="js/features/notifications.js"></script>
+  <script src="js/features/merge.js"></script>
+  <script src="js/features/cloud.js"></script>
+  <script src="js/ui/dom.js"></script>
+  <script src="js/ui/categoryForm.js"></script>
+  <script src="js/ui/habitForm.js"></script>
+  <script src="js/ui/home.js"></script>
+  <script src="js/ui/statsScreen.js"></script>
+  <script src="js/ui/routinesScreen.js"></script>
+  <script src="js/ui/settings.js"></script>
+  <script src="js/ui/onboarding.js"></script>
+  <script src="js/core/router.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
